@@ -1,0 +1,19 @@
+
+# Start from the official Jenkins LTS image with Java 21.
+FROM jenkins/jenkins:lts-jdk21
+
+# Temporarily become root to install system packages.
+USER root
+
+# Install Python, pip and virtual environment support.
+# These packages allow Jenkins to execute our Python tests.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    python3 \
+    python3-pip \
+    python3-venv && \
+    # Remove package manager cache to keep the image smaller.
+    rm -rf /var/lib/apt/lists/*
+
+# Return to the non-root Jenkins user for security.
+USER jenkins

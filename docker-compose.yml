@@ -11,7 +11,31 @@ services:
     ports:
       - "5433:5432"
     volumes:
+      # Preserve PostgreSQL data between container restarts.
       - postgres_data:/var/lib/postgresql/data
 
+
+  jenkins:
+    # Build Jenkins from our custom Dockerfile.
+    build:
+      context: .
+      dockerfile: Dockerfile.jenkins
+
+    container_name: event-platform-jenkins
+    restart: unless-stopped
+
+    ports:
+      # Expose the Jenkins web interface.
+      - "8080:8080"
+
+    volumes:
+      # Keep Jenkins configuration and build history persistent.
+      - jenkins_data:/var/jenkins_home
+
+
 volumes:
+  # Persistent storage for PostgreSQL.
   postgres_data:
+
+  # Persistent storage for Jenkins.
+  jenkins_data:
