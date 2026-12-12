@@ -10,8 +10,13 @@ def create_event(db: Session, event_data: EventCreate) -> Event:
         payload=event_data.payload
     )
 
-    db.add(db_event)
-    db.commit()
-    db.refresh(db_event)
+    try:
+        db.add(db_event)
+        db.commit()
+        db.refresh(db_event)
 
-    return db_event
+        return db_event
+
+    except Exception:
+        db.rollback()
+        raise
