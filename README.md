@@ -311,10 +311,6 @@ This project explores practical backend and distributed-systems engineering conc
 
 **Currently under active development.**
 
-The initial event ingestion API and PostgreSQL persistence layer have been implemented and tested.
-
-RabbitMQ integration, asynchronous workers, and advanced reliability mechanisms are planned for subsequent development phases.
-
 ## Author
 
 Developed as a hands-on backend and platform engineering project, focusing on reliable event processing, distributed systems, and cloud-native architecture.
