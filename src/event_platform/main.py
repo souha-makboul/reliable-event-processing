@@ -1,5 +1,5 @@
-
 from fastapi import FastAPI
+from event_platform.api.routes.events import router as events_router
 
 app = FastAPI(
     title="Reliable Event Processing Platform",
@@ -7,6 +7,7 @@ app = FastAPI(
     version="0.1.0",
 )
 
+app.include_router(events_router)
 
 @app.get("/health", tags=["Health"])
 async def health_check():
