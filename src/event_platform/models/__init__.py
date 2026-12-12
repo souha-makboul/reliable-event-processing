@@ -1,0 +1,1 @@
+from event_platform.models.event import Event
