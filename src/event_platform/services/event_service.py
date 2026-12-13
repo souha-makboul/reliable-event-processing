@@ -14,7 +14,7 @@ def create_event(db: Session, event_data: EventCreate) -> Event:
     db_event = Event(
         event_type=event_data.event_type,
         payload=event_data.payload,
-        status="pending",  # Every newly received event starts as pending.
+        status="pending",
     )
 
     try:
@@ -34,5 +34,23 @@ def create_event(db: Session, event_data: EventCreate) -> Event:
         # Roll back the transaction if a database operation fails.
         db.rollback()
 
-        # Re-raise the original exception so the caller can handle it.
+        # Re-raise the original exception.
         raise
+
+
+def get_events(
+    db: Session,
+    skip: int = 0,
+    limit: int = 100
+) -> list[Event]:
+    # Start a query for all Event records.
+    query = db.query(Event)
+
+    # Order events by ID to ensure consistent pagination.
+    query = query.order_by(Event.id.asc())
+
+    # Skip the requested number of records and limit the result size.
+    events = query.offset(skip).limit(limit).all()
+
+    # Return the retrieved events.
+    return events
