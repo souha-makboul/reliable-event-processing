@@ -1,6 +1,9 @@
 
-# Mock allows us to simulate database interactions without PostgreSQL.
+# Mock allows us to simulate database interactions and external services.
 from unittest.mock import Mock
+
+# Import the event service module so we can replace its publisher dependency.
+import event_platform.services.event_service as event_service
 
 # Import the Event model to create properly typed test objects.
 from event_platform.models.event import Event
@@ -12,10 +15,16 @@ from event_platform.schemas.event import EventCreate
 from event_platform.services.event_service import create_event, get_events
 
 
-def test_create_event():
+def test_create_event(monkeypatch):
     # Create a mock database session.
-    # This means the test does not need a real database connection.
+    # This means the test does not need a real PostgreSQL connection.
     mock_db = Mock()
+
+    # Create a mock publisher to prevent a real RabbitMQ connection.
+    mock_publisher = Mock()
+
+    # Replace the real publisher used by event_service with our mock.
+    monkeypatch.setattr(event_service, "publish_event", mock_publisher)
 
     # Prepare a valid event creation request.
     event_data = EventCreate(
@@ -51,8 +60,45 @@ def test_create_event():
     # Verify that SQLAlchemy refreshed the created event.
     mock_db.refresh.assert_called_once_with(created_event)
 
+    # Verify that the publisher received the saved event.
+    mock_publisher.assert_called_once_with(created_event)
+
     # Verify that the service returned the created event.
     assert result is created_event
+
+
+def test_create_event_does_not_publish_when_database_commit_fails(monkeypatch):
+    # Create a mock database session.
+    mock_db = Mock()
+
+    # Simulate a database commit failure.
+    mock_db.commit.side_effect = Exception("Database commit failed")
+
+    # Create a mock publisher.
+    mock_publisher = Mock()
+
+    # Replace the real publisher with our mock.
+    monkeypatch.setattr(event_service, "publish_event", mock_publisher)
+
+    # Prepare a valid event creation request.
+    event_data = EventCreate(
+        event_type="order_created",
+        payload={"order_id": 123},
+    )
+
+    # Verify that the database exception is propagated.
+    try:
+        create_event(mock_db, event_data)
+        assert False, "Expected the database exception to be raised"
+
+    except Exception as error:
+        assert str(error) == "Database commit failed"
+
+    # Verify that the database transaction was rolled back.
+    mock_db.rollback.assert_called_once()
+
+    # Verify that RabbitMQ publishing was never attempted.
+    mock_publisher.assert_not_called()
 
 
 def test_get_events():

@@ -1,19 +1,23 @@
 
 services:
   db:
+    # PostgreSQL database for storing events.
     image: postgres:17
     container_name: event-platform-db
     restart: unless-stopped
+
     environment:
       POSTGRES_USER: event_user
       POSTGRES_PASSWORD: event_password
       POSTGRES_DB: event_platform
+
     ports:
+      # Host port 5433 maps to PostgreSQL's container port 5432.
       - "5433:5432"
+
     volumes:
       # Preserve PostgreSQL data between container restarts.
       - postgres_data:/var/lib/postgresql/data
-
 
   jenkins:
     # Build Jenkins from our custom Dockerfile.
@@ -32,6 +36,36 @@ services:
       # Keep Jenkins configuration and build history persistent.
       - jenkins_data:/var/jenkins_home
 
+  rabbitmq:
+    # Official RabbitMQ image with the management dashboard.
+    image: rabbitmq:4-management
+    container_name: event-platform-rabbitmq
+    restart: unless-stopped
+
+    environment:
+      # Local development credentials.
+      RABBITMQ_DEFAULT_USER: event_user
+      RABBITMQ_DEFAULT_PASS: event_password
+
+    ports:
+      # AMQP port used by our Python application.
+      - "5672:5672"
+
+      # Web interface for managing RabbitMQ.
+      - "15672:15672"
+
+    volumes:
+      # Preserve RabbitMQ data, queues and broker configuration.
+      - rabbitmq_data:/var/lib/rabbitmq
+
+    healthcheck:
+      # Check that the RabbitMQ broker is responding.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
 
 volumes:
   # Persistent storage for PostgreSQL.
@@ -39,3 +73,6 @@ volumes:
 
   # Persistent storage for Jenkins.
   jenkins_data:
+
+  # Persistent storage for RabbitMQ.
+  rabbitmq_data:
