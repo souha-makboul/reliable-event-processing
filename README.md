@@ -1,34 +1,28 @@
 # Reliable Event Processing & Workflow Orchestration Platform
 
-A backend platform for ingesting, persisting, distributing, and reliably processing events through asynchronous workflows.
+A distributed backend platform for ingesting, persisting, distributing, and reliably processing events through asynchronous workflows.
 
 <p align="center">
-  <strong>Python · FastAPI · PostgreSQL · SQLAlchemy · RabbitMQ · Docker</strong>
+  <strong>Python · FastAPI · PostgreSQL · SQLAlchemy · RabbitMQ · Docker · Jenkins</strong>
 </p>
 
 ---
 
 ## Overview
 
-Modern distributed applications rely on events to communicate and trigger operations across multiple services.
+Modern distributed applications rely on asynchronous communication to coordinate operations across multiple services. However, reliable event processing introduces challenges involving message delivery, concurrency, failure recovery, and duplicate execution.
 
-However, processing events reliably introduces several engineering challenges:
+This project implements a modular event-processing platform designed to address these challenges through a combination of REST APIs, persistent storage, message brokering, and independent background workers.
 
-- Handling incoming events and validating their structure.
-- Persisting events without losing data.
-- Decoupling event ingestion from downstream processing.
-- Preventing duplicate event processing.
-- Managing failures, retries, and message recovery.
-- Ensuring reliable communication between services.
-- Monitoring application health and processing performance.
+The platform provides an event ingestion API backed by PostgreSQL, asynchronous message distribution through RabbitMQ, and concurrent workers with configurable retry and dead-letter mechanisms.
 
-This project aims to address these challenges by building a reliable, containerized event-processing platform using Python, FastAPI, PostgreSQL, and RabbitMQ.
+It also incorporates database-backed idempotency to prevent successfully processed events from being executed again when duplicate messages are delivered.
 
-The platform follows a modular architecture designed around asynchronous processing, fault tolerance, and observability.
+The project demonstrates practical backend and platform engineering concepts, with an emphasis on reliability, fault tolerance, and maintainable architecture.
 
 ## Architecture
 
-The target architecture separates event ingestion, persistent storage, message publishing, and asynchronous processing.
+The platform separates event ingestion, persistence, asynchronous messaging, and background processing into independent components.
 
 ### System architecture
 
@@ -45,86 +39,65 @@ flowchart TB
     subgraph Storage["Persistence Layer"]
         DB[("PostgreSQL")]
         Events["Events Table"]
-        Outbox["Outbox Table"]
+        Processed["Processed Events Table"]
     end
 
     subgraph Messaging["Messaging Layer"]
-        Publisher["Outbox Publisher"]
-        Exchange["RabbitMQ Exchange"]
-        Queue1["Processing Queue"]
+        Publisher["RabbitMQ Publisher"]
+        Queue["Durable Event Queue"]
+        Retry["Retry Queue"]
         DLQ["Dead-Letter Queue"]
     end
 
     subgraph Processing["Processing Layer"]
-        Worker1["Worker 1"]
-        Worker2["Worker 2"]
-        Idempotency["Idempotency Check"]
+        Worker1["Worker Instance 1"]
+        Worker2["Worker Instance 2"]
+        ThreadPool["Concurrent Processing Threads"]
+        Idempotency["Database-backed Idempotency"]
     end
-
-    Results["Processing Results / Status"]
 
     Client --> FastAPI
     FastAPI --> Validation
     Validation --> Service
-
-    Service -->|"Single database transaction"| DB
+    Service --> DB
     DB --> Events
-    DB --> Outbox
+    Service --> Publisher
+    Publisher --> Queue
 
-    Outbox --> Publisher
-    Publisher --> Exchange
-    Exchange --> Queue1
+    Queue --> Worker1
+    Queue --> Worker2
+    Worker1 --> ThreadPool
+    Worker2 --> ThreadPool
+    ThreadPool --> Idempotency
+    Idempotency --> Processed
 
-    Queue1 --> Worker1
-    Queue1 --> Worker2
-
-    Worker1 --> Idempotency
-    Worker2 --> Idempotency
-
-    Idempotency --> Results
-
-    Queue1 -.->|"Retries exhausted"| DLQ
+    ThreadPool -->|"Processing failure"| Retry
+    Retry -->|"After configured delay"| Queue
+    Retry -->|"Retry limit exceeded"| DLQ
 ```
 
 ### Event processing lifecycle
 
-1. An external application sends an event through the REST API.
-2. FastAPI validates the incoming payload using Pydantic.
-3. The event and an outgoing-message record are persisted in PostgreSQL.
-4. An outbox publisher retrieves pending messages and publishes them to RabbitMQ.
-5. RabbitMQ distributes messages to processing queues.
-6. Independent workers consume and process events.
-7. Idempotency mechanisms prevent unintended duplicate processing.
-8. Failed messages are retried and eventually routed to a dead-letter queue when necessary.
-
-The transactional outbox pattern is intended to ensure that event persistence and the recording of pending message publication happen within the same database transaction.
+1. An external application submits an event through the REST API.
+2. FastAPI validates the request using Pydantic schemas.
+3. The event is persisted in PostgreSQL.
+4. The event publisher sends a persistent message to RabbitMQ.
+5. RabbitMQ distributes messages to independent worker instances.
+6. Workers process messages concurrently using thread pools.
+7. PostgreSQL-backed idempotency checks prevent duplicate execution of successfully processed events.
+8. Failed messages are republished to a retry queue.
+9. Messages that exceed the configured retry limit are routed to a dead-letter queue.
+10. RabbitMQ acknowledgements ensure messages are acknowledged only after successful handling or confirmed replacement publishing.
 
 ---
 
-## Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| Python | Main programming language |
-| FastAPI | REST API and event ingestion |
-| Pydantic | Request validation and data schemas |
-| PostgreSQL | Persistent event storage |
-| SQLAlchemy | ORM and database interactions |
-| pg8000 | PostgreSQL Python driver |
-| RabbitMQ | Asynchronous message distribution |
-| Docker | Containerization |
-| Docker Compose | Local infrastructure orchestration |
-| Pytest | Automated testing |
-| Alembic | Database schema migrations |
-| Prometheus | Planned metrics collection |
-| Grafana | Planned monitoring dashboards |
-| GitLab CI/CD or GitHub Actions | Planned automation pipelines |
-
 ## Core Features
 
-### 1. Event Ingestion API
+### 1. REST API for Event Ingestion
 
-A REST API accepts events from external applications.
+A FastAPI application exposes endpoints for creating and retrieving events.
+
+Incoming requests are validated using Pydantic before reaching the service layer.
 
 Example request:
 
@@ -140,62 +113,144 @@ Example request:
 }
 ```
 
-The API validates incoming data and returns an appropriate HTTP response.
+Available endpoints:
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/health` | Application health check |
+| POST | `/events` | Create and publish an event |
+| GET | `/events` | Retrieve events with pagination |
+
+Interactive API documentation is available through Swagger UI.
 
 ### 2. Persistent Event Storage
 
-Events are stored in PostgreSQL.
+PostgreSQL provides persistent storage for incoming events.
 
-Each event contains:
+The event model includes:
 
-- A unique identifier.
-- An event type.
-- A flexible JSONB payload.
-- A creation timestamp.
+- Unique event identifier.
+- Event type.
+- Flexible JSONB payload.
+- Processing status.
+- Creation timestamp.
 
-### 3. Asynchronous Event Distribution
+SQLAlchemy manages database interactions, while Alembic handles schema migrations.
 
-RabbitMQ will distribute events to independent consumers.
+### 3. Asynchronous Messaging with RabbitMQ
 
-This separates event ingestion from downstream processing, allowing the API to acknowledge successfully persisted events without waiting for all processing tasks to finish.
+RabbitMQ decouples event ingestion from background processing.
 
-### 4. Independent Event Workers
+The publisher uses:
 
-Dedicated workers will consume and process messages independently of the API.
+- Durable queues.
+- Persistent messages.
+- Publisher confirmations.
+- Message identifiers.
+- Explicit routing to the event queue.
 
-This architecture will support multiple workers and different processing responsibilities.
+This allows background processing to operate independently of the API request lifecycle.
 
-### 5. Reliability and Fault Tolerance
+### 4. Concurrent Event Processing
 
-Planned reliability mechanisms include:
+Independent worker instances consume messages from RabbitMQ.
 
-- Transactional outbox pattern.
-- Message acknowledgements.
-- Automatic retries.
-- Configurable retry limits.
-- Dead-letter queues.
-- Idempotent event processing.
-- Failure handling and recovery.
+Each worker uses a configurable thread pool to process multiple events concurrently.
 
-### 6. Observability
+The implementation includes:
 
-The platform will progressively introduce:
+- Configurable worker thread count.
+- RabbitMQ prefetch limits.
+- Manual message acknowledgements.
+- Thread-safe acknowledgement scheduling.
+- Support for multiple worker instances.
 
-- Structured application logs.
-- Event processing status tracking.
-- Metrics and performance monitoring.
-- Error and failure visibility.
-- Monitoring dashboards.
+This architecture allows processing capacity to scale independently from the API.
 
-### 7. Containerized Infrastructure
+### 5. Idempotent Event Processing
 
-Docker Compose provides a reproducible local environment for the application's infrastructure and supporting services.
+Database-backed idempotency prevents an event that has already completed processing from being executed again.
+
+The implementation uses:
+
+- A dedicated `processed_events` PostgreSQL table.
+- Unique event identifiers.
+- PostgreSQL transaction-level advisory locks.
+- Duplicate detection before processing.
+- Persistent records of successful processing.
+
+Concurrent deliveries of the same event are serialized through database locking, preventing multiple workers from processing the same event simultaneously.
+
+### 6. Retry and Dead-Letter Mechanisms
+
+The platform includes configurable failure recovery mechanisms.
+
+**Retry handling**
+
+- Failed messages are republished to a dedicated retry queue.
+- Retry attempts are tracked using message headers.
+- A configurable message TTL determines the retry delay.
+- Messages return to the main queue after the delay.
+
+**Dead-letter handling**
+
+- Messages exceeding the maximum retry count are routed to a dedicated dead-letter queue.
+- Original messages are acknowledged only after replacement publishing is confirmed.
+- Failed replacement publishing results in the original message being requeued.
+
+These mechanisms improve resilience when processing errors occur.
+
+### 7. Automated Testing and CI
+
+The project includes automated tests using Pytest.
+
+Testing covers:
+
+- Event creation service.
+- Database interaction through mocked sessions.
+- Event retrieval and pagination.
+- API endpoint behavior.
+- Request validation.
+- Error handling.
+
+Jenkins provides a CI pipeline that checks out the project, prepares the Python environment, installs dependencies, configures the test database, and executes the test suites.
+
+### 8. Containerized Infrastructure
+
+Docker Compose orchestrates the local supporting infrastructure.
+
+The development environment includes:
+
+- PostgreSQL for persistent storage.
+- RabbitMQ for asynchronous messaging.
+- Jenkins for continuous integration.
+
+This provides a reproducible environment for developing and running the platform.
+
+---
+
+## Technology Stack
+
+| Technology | Role |
+|---|---|
+| Python | Main programming language |
+| FastAPI | REST API and event ingestion |
+| Pydantic | Request validation |
+| PostgreSQL | Persistent event storage |
+| SQLAlchemy | ORM and database interactions |
+| Alembic | Database migrations |
+| pg8000 | PostgreSQL driver |
+| RabbitMQ | Asynchronous message broker |
+| Pika | RabbitMQ Python client |
+| Docker | Containerization |
+| Docker Compose | Local infrastructure orchestration |
+| Pytest | Automated testing |
+| Jenkins | Continuous integration |
+| Git | Version control |
 
 ---
 
 ## Project Structure
-
-The intended project structure is:
 
 ```text
 reliable-event-processing/
@@ -207,10 +262,13 @@ reliable-event-processing/
 │       ├── core/
 │       ├── db/
 │       ├── models/
+│       │   ├── event.py
+│       │   └── processed_event.py
 │       ├── schemas/
 │       ├── services/
 │       ├── messaging/
 │       ├── workers/
+│       │   └── event_worker.py
 │       └── main.py
 │
 ├── tests/
@@ -218,16 +276,16 @@ reliable-event-processing/
 │   ├── integration/
 │   └── e2e/
 │
-├── docs/
+├── alembic/
+│   └── versions/
 │
 ├── docker-compose.yml
+├── alembic.ini
+├── requirements.txt
 ├── .env.example
 ├── .gitignore
-├── README.md
-└── requirements.txt
+└── README.md
 ```
-
-The structure will evolve as additional components are introduced.
 
 ---
 
@@ -235,9 +293,9 @@ The structure will evolve as additional components are introduced.
 
 ### Prerequisites
 
-- Python
-- Docker Desktop
-- Git
+- Python 3.12 or later.
+- Docker Desktop.
+- Git.
 
 ### 1. Clone the repository
 
@@ -246,13 +304,13 @@ git clone <repository-url>
 cd reliable-event-processing
 ```
 
-### 2. Create and activate a virtual environment
+### 2. Create a virtual environment
 
 Windows PowerShell:
 
 ```powershell
 py -m venv .venv
-.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 ```
 
 ### 3. Install dependencies
@@ -263,54 +321,83 @@ python -m pip install -r requirements.txt
 
 ### 4. Configure environment variables
 
-Copy `.env.example` to `.env` and configure the database connection.
+Create a `.env` file using `.env.example` as a reference.
 
-### 5. Start the infrastructure
+Configure the PostgreSQL and RabbitMQ connection URLs.
+
+### 5. Start infrastructure
 
 ```powershell
 docker compose up -d
 ```
 
-### 6. Start the API
+### 6. Apply database migrations
+
+From the project root:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m alembic upgrade head
+```
+
+### 7. Start the API
 
 ```powershell
 uvicorn event_platform.main:app --reload --app-dir src
 ```
 
-### 7. Explore the API
+### 8. Start an event worker
 
-Open the interactive API documentation:
+In another PowerShell terminal, activate the virtual environment and configure the Python path:
 
-http://127.0.0.1:8000/docs
+```powershell
+$env:PYTHONPATH = "src"
+python -m event_platform.workers.event_worker
+```
 
-*Note: The local setup instructions and required services will evolve as additional components are implemented.*
+### 9. Explore the API
+
+Open:
+
+[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+
+Use Swagger UI to create events and retrieve stored records.
 
 ---
 
-## Engineering Concepts
+## Engineering Concepts Demonstrated
 
-This project explores practical backend and distributed-systems engineering concepts:
-
-- REST API design.
-- Layered application architecture.
-- Object-Relational Mapping (ORM).
-- Relational database design.
-- Database transactions.
+- REST API design and validation.
+- Layered backend architecture.
 - Dependency injection.
-- Containerization.
+- Relational database design.
+- Database transactions and advisory locks.
+- Object-relational mapping.
+- Database schema migrations.
 - Event-driven architecture.
-- Asynchronous messaging.
-- Message delivery guarantees.
-- Idempotency and fault tolerance.
-- Retry mechanisms and dead-letter queues.
-- Transactional outbox pattern.
+- Asynchronous message distribution.
+- Concurrent processing.
+- Message acknowledgements and delivery guarantees.
+- Idempotency and duplicate detection.
+- Retry policies and dead-letter queues.
+- Fault tolerance and recovery.
 - Automated testing.
-- CI/CD and observability.
+- Continuous integration.
+- Containerized infrastructure.
 
-## Project Status
+## Future Work
 
-**Currently under active development.**
+The next stage of the project focuses on deployment and production-readiness improvements, including:
+
+- Cloud deployment.
+- Infrastructure as Code.
+- Centralized metrics and monitoring.
+- Distributed tracing.
+- Expanded integration and failure-recovery testing.
+- Transactional outbox implementation for stronger database-to-message-broker consistency.
+
+---
 
 ## Author
 
-Developed as a hands-on backend and platform engineering project, focusing on reliable event processing, distributed systems, and cloud-native architecture.
+Designed and developed as a hands-on backend and platform engineering project, exploring reliable event processing, asynchronous workflows, distributed systems, and fault-tolerant application architecture.
